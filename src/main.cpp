@@ -70,6 +70,14 @@ int main(int argc, char* argv[]) {
         }
     }
 
+    if (run_verify) {
+        // Verification grades cards and mines sentences. Keep that off the
+        // learner database, including the default kinetix_l2.sqlite3 path.
+        db_path = (std::filesystem::temp_directory_path() /
+            ("kinetix-l2-verify-" + std::to_string(
+                std::chrono::steady_clock::now().time_since_epoch().count()) + ".sqlite3")).string();
+    }
+
     kinetix::persistence::DatabaseManager db(db_path);
     if (!db.initialize_schema()) {
         std::cerr << "[ERROR] Failed to initialize SQLite3 database at: " << db_path << "\n";
@@ -221,7 +229,12 @@ int main(int argc, char* argv[]) {
                   << "     PoolAllocator Nodes : " << tel.pool_active_nodes << " active\n"
                   << "     SQLite3 WAL DB      : " << db_path << "\n"
                   << "     CRDT Revlog Backup  : " << backup_path << "\n";
-        return 0;
+        std::error_code cleanup_ec;
+        std::filesystem::remove(backup_path, cleanup_ec);
+        std::filesystem::remove(db_path, cleanup_ec);
+        std::filesystem::remove(db_path + "-wal", cleanup_ec);
+        std::filesystem::remove(db_path + "-shm", cleanup_ec);
+        return (db_ok && tel.imgui_stack_balanced) ? 0 : 1;
     }
 
     if (!export_screenshots_dir.empty()) {

@@ -1,6 +1,7 @@
 // Batch 10 regression: run against actual kinetix_core, not a mocked database.
 #include "kinetix/domain/knowledge_graph.hpp"
 #include "kinetix/persistence/database_manager.hpp"
+#include "kinetix/ui/main_window.hpp"
 
 #include <chrono>
 #include <cstdint>
@@ -150,6 +151,69 @@ void run_tests() {
         verify(db.load_knowledge_graph(imported_db) && imported_db.find_node(50) == nullptr,
                "rejected TSV leaves SQLite unchanged");
         verify(db.verify_database_integrity(), "SQLite integrity and foreign keys remain valid");
+
+        // Reloading must replace the in-memory graph, not keep nodes that SQLite no longer has.
+        KnowledgeGraph stale;
+        verify(db.load_knowledge_graph(stale), "load graph before stale-node check");
+        stale.upsert_node(make_node(4242));
+        verify(stale.find_node(4242) != nullptr, "stale in-memory node inserted");
+        verify(db.load_knowledge_graph(stale), "reload graph over stale memory");
+        verify(stale.find_node(4242) == nullptr, "reload drops nodes absent from SQLite");
+    }
+
+    // Re-importing an exported deck onto a live curriculum must keep the
+    // prerequisite DAG and curated metadata that TSV does not encode.
+    {
+        const fs::path import_db = fs::temp_directory_path() / ("kinetix-audit-reimport-" + suffix + ".sqlite3");
+        const fs::path import_tsv = fs::temp_directory_path() / ("kinetix-audit-reimport-" + suffix + ".tsv");
+        TempFiles import_tmp{import_db.string(), import_tsv.string()};
+        DatabaseManager db(import_tmp.db.string());
+        verify(db.is_open() && db.initialize_schema(), "reimport fixture initializes");
+        KnowledgeGraph graph;
+        verify(db.seed_default_curriculum_if_empty(graph), "reimport fixture seeds curriculum");
+        const auto* before_102 = graph.find_node(102);
+        const auto* before_103 = graph.find_node(103);
+        verify(before_102 && before_103, "seed nodes 102 and 103 exist");
+        const auto type_102 = before_102->type;
+        const auto mnemonic_102 = before_102->mnemonic_hook;
+        const auto prereq_103 = before_103->prerequisites;
+        verify(db.export_anki_tsv(import_tmp.tsv.string(), graph), "export curriculum for reimport");
+        verify(db.import_anki_tsv(import_tmp.tsv.string(), graph), "reimport exported curriculum");
+        KnowledgeGraph reloaded;
+        verify(db.load_knowledge_graph(reloaded), "reload after reimport");
+        const auto* after_102 = reloaded.find_node(102);
+        const auto* after_103 = reloaded.find_node(103);
+        verify(after_102 && after_102->type == type_102, "TSV reimport preserves node type");
+        verify(after_102 && after_102->mnemonic_hook == mnemonic_102, "TSV reimport preserves mnemonic");
+        verify(after_103 && after_103->prerequisites == prereq_103, "TSV reimport preserves prerequisites");
+        verify(db.verify_database_integrity(), "reimport leaves SQLite integrity intact");
+    }
+
+    // Vacation shift must persist last_review_ts, and toggling it off must restore them.
+    {
+        const fs::path vac_db = fs::temp_directory_path() / ("kinetix-audit-vacation-" + suffix + ".sqlite3");
+        TempFiles vac_tmp{vac_db.string(), vac_db.string() + ".unused.tsv"};
+        DatabaseManager db(vac_tmp.db.string());
+        verify(db.is_open() && db.initialize_schema(), "vacation fixture initializes");
+        KnowledgeGraph graph;
+        verify(db.seed_default_curriculum_if_empty(graph), "vacation fixture seeds curriculum");
+        const auto ts_before = graph.find_node(103)->modalities[0].last_review_ts;
+        {
+            kinetix::ui::MainWindow win(db, graph, 800, 600, true);
+            verify(win.initialize(), "vacation fixture window initializes");
+            win.trigger_button_action("activate_vacation_shift");
+            verify(graph.find_node(103)->modalities[0].last_review_ts == ts_before + 3 * 86400,
+                   "vacation shift updates in-memory timestamps");
+            KnowledgeGraph persisted;
+            verify(db.load_knowledge_graph(persisted), "reload after vacation enable");
+            verify(persisted.find_node(103)->modalities[0].last_review_ts == ts_before + 3 * 86400,
+                   "vacation shift persists timestamps to SQLite");
+            win.trigger_button_action("activate_vacation_shift");
+            KnowledgeGraph restored;
+            verify(db.load_knowledge_graph(restored), "reload after vacation disable");
+            verify(restored.find_node(103)->modalities[0].last_review_ts == ts_before,
+                   "disabling vacation shift restores persisted timestamps");
+        }
     }
 }
 } // namespace

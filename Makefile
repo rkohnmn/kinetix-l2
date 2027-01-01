@@ -30,10 +30,11 @@ CORE_SRCS := src/domain/fsrs_engine.cpp \
 APP_BIN   := $(BUILD_DIR)/kinetix-l2
 TEST_BIN  := $(BUILD_DIR)/kinetix-tests
 RENDER_TEST_BIN := $(BUILD_DIR)/kinetix-rendering-tests
+AUDIT_TEST_BIN := $(BUILD_DIR)/kinetix-audit-integrity-tests
 
 .PHONY: all test verify audit clean
 
-all: $(APP_BIN) $(TEST_BIN) $(RENDER_TEST_BIN)
+all: $(APP_BIN) $(TEST_BIN) $(RENDER_TEST_BIN) $(AUDIT_TEST_BIN)
 
 $(BUILD_DIR):
 	mkdir -p $(BUILD_DIR)
@@ -47,9 +48,13 @@ $(TEST_BIN): $(BUILD_DIR) $(CORE_SRCS) tests/test_main.cpp
 $(RENDER_TEST_BIN): $(BUILD_DIR) $(CORE_SRCS) tests/test_rendering.cpp
 	$(CXX) $(CXXFLAGS) $(CORE_SRCS) tests/test_rendering.cpp $(LIBS) -o $(RENDER_TEST_BIN)
 
-test: $(TEST_BIN) $(RENDER_TEST_BIN)
+$(AUDIT_TEST_BIN): $(BUILD_DIR) $(CORE_SRCS) tests/test_audit_integrity.cpp
+	$(CXX) $(CXXFLAGS) $(CORE_SRCS) tests/test_audit_integrity.cpp $(LIBS) -o $(AUDIT_TEST_BIN)
+
+test: $(TEST_BIN) $(RENDER_TEST_BIN) $(AUDIT_TEST_BIN)
 	./$(TEST_BIN)
 	SDL_VIDEODRIVER=dummy ./$(RENDER_TEST_BIN)
+	SDL_VIDEODRIVER=dummy ./$(AUDIT_TEST_BIN)
 
 verify: $(APP_BIN)
 	./$(APP_BIN) --verify-all-features

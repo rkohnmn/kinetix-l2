@@ -58,6 +58,7 @@ public:
     explicit KnowledgeGraph(FsrsEngine engine = FsrsEngine{});
 
     void upsert_node(const LinguisticNode& node);
+    void clear() noexcept { nodes_.clear(); }
     const LinguisticNode* find_node(NodeId id) const noexcept;
     LinguisticNode* find_node_mutable(NodeId id) noexcept;
     std::vector<LinguisticNode> nodes_for_language(const std::string& language_code) const;

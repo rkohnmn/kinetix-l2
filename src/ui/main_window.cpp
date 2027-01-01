@@ -14,6 +14,17 @@ domain::TimestampSec review_timestamp_now() noexcept {
     return std::chrono::duration_cast<std::chrono::seconds>(
         std::chrono::system_clock::now().time_since_epoch()).count();
 }
+
+void pop_utf8_codepoint(std::string& text) {
+    if (text.empty()) {
+        return;
+    }
+    size_t i = text.size() - 1;
+    while (i > 0 && (static_cast<unsigned char>(text[i]) & 0xC0u) == 0x80u) {
+        --i;
+    }
+    text.resize(i);
+}
 } // namespace
 
 MainWindow::MainWindow(
@@ -478,15 +489,33 @@ void MainWindow::trigger_button_action(const std::string& button_id) {
             submit_exercise_text(n->target_form, 3150);
         }
     } else if (button_id == "activate_vacation_shift") {
-        habit_state_.vacation_recovery_mode_active = !habit_state_.vacation_recovery_mode_active;
-        if (habit_state_.vacation_recovery_mode_active) {
-            const int32_t shifted = graph_.apply_resilient_momentum_shift(3);
+        const bool enabling = !habit_state_.vacation_recovery_mode_active;
+        const int32_t shifted = graph_.apply_resilient_momentum_shift(enabling ? 3 : -3);
+        bool persisted = true;
+        for (const auto& [id, node] : graph_.all_nodes()) {
+            if (!db_.save_node(node)) {
+                persisted = false;
+                break;
+            }
+        }
+        if (!persisted) {
+            graph_.apply_resilient_momentum_shift(enabling ? -3 : 3);
+            for (const auto& [id, node] : graph_.all_nodes()) {
+                db_.save_node(node);
+            }
+            status_banner_message_ = "Vacation shift was not saved; FSRS timestamps were restored.";
+            render_frame();
+            present_to_sdl();
+            return;
+        }
+        habit_state_.vacation_recovery_mode_active = enabling;
+        db_.save_habit_state(habit_state_);
+        if (enabling) {
             status_banner_message_ = "Resilient Momentum Active: Shifted " + std::to_string(shifted) +
                                      " modality timestamps forward by +3d without punitive streak loss.";
         } else {
             status_banner_message_ = "Resumed standard FSRS-4.5 daily scheduling.";
         }
-        db_.save_habit_state(habit_state_);
         render_frame();
         present_to_sdl();
     } else if (button_id == "send_roleplay_turn") {
@@ -675,11 +704,11 @@ void MainWindow::handle_sdl_event(const SDL_Event& ev) {
         }
         if (sym == SDLK_BACKSPACE) {
             if (search_input_focused_ && !search_filter_.empty()) {
-                search_filter_.pop_back();
+                pop_utf8_codepoint(search_filter_);
                 render_frame();
                 present_to_sdl();
             } else if (!typed_input_buffer_.empty()) {
-                typed_input_buffer_.pop_back();
+                pop_utf8_codepoint(typed_input_buffer_);
                 render_frame();
                 present_to_sdl();
             }
