@@ -10,6 +10,9 @@ namespace kinetix::persistence {
 DatabaseManager::DatabaseManager(const std::string& db_path)
     : db_path_(db_path) {
     if (sqlite3_open(db_path_.c_str(), &db_) != SQLITE_OK) {
+        if (db_) {
+            sqlite3_close_v2(db_);
+        }
         db_ = nullptr;
     } else {
         execute_sql("PRAGMA journal_mode = WAL;");
@@ -378,6 +381,7 @@ bool DatabaseManager::record_review_transaction(
 
 bool DatabaseManager::load_knowledge_graph(domain::KnowledgeGraph& graph) {
     if (!db_) return false;
+    graph.clear();
 
     const char* sql = R"SQL(
         SELECT node_id, language_code, node_type, target_form, phonetic_ipa,
@@ -652,6 +656,12 @@ bool DatabaseManager::import_anki_tsv(const std::string& input_tsv_path, domain:
 
     if (!execute_sql("BEGIN TRANSACTION;")) return false;
 
+    domain::KnowledgeGraph existing_graph;
+    if (!load_knowledge_graph(existing_graph)) {
+        execute_sql("ROLLBACK;");
+        return false;
+    }
+
     std::string line;
     int imported_count = 0;
     std::vector<domain::LinguisticNode> staged_nodes;
@@ -715,6 +725,25 @@ bool DatabaseManager::import_anki_tsv(const std::string& input_tsv_path, domain:
                 node.modalities[m].repetitions = (s_val > 0.0) ? 3 : 0;
                 node.modalities[m].lapses = 0;
                 node.modalities[m].avg_latency_ms = (s_val > 0.0) ? 1450 : 0;
+            }
+
+            // Re-importing a deck onto an existing curriculum must not erase the
+            // WaniKani prerequisite DAG or curated lexical metadata that TSV does
+            // not carry. Stability is the only FSRS field present in the export.
+            if (const auto* prior = existing_graph.find_node(node.id)) {
+                node.type = prior->type;
+                node.mnemonic_hook = prior->mnemonic_hook;
+                node.decoy_minimal_pair = prior->decoy_minimal_pair;
+                node.zipf_frequency_rank = prior->zipf_frequency_rank;
+                node.prerequisites = prior->prerequisites;
+                for (size_t m = 0; m < 4; ++m) {
+                    const double imported_s = node.modalities[m].stability;
+                    node.modalities[m] = prior->modalities[m];
+                    node.modalities[m].stability = imported_s;
+                    if (imported_s <= 0.0) {
+                        node.modalities[m].retrievability = 0.0;
+                    }
+                }
             }
         } catch (...) {
             execute_sql("ROLLBACK;");

@@ -38,7 +38,12 @@ def audit_repository(repo_root: Path, binary_path: Path | None) -> dict:
     scanned_files = 0
 
     for root, dirs, files in os.walk(repo_root):
-        dirs[:] = [d for d in dirs if d not in {".git", "build", "__pycache__"}]
+        dirs[:] = [
+            d for d in dirs
+            if d not in {".git", "__pycache__"}
+            and not d.startswith("build")
+            and not d.startswith("cmake-build-")
+        ]
         for fname in files:
             fpath = Path(root) / fname
             rel = fpath.relative_to(repo_root)

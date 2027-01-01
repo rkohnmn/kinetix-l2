@@ -167,7 +167,7 @@ FsrsScheduleResult KnowledgeGraph::record_review(
 }
 
 int32_t KnowledgeGraph::apply_resilient_momentum_shift(int32_t paused_days) {
-    if (paused_days <= 0) {
+    if (paused_days == 0) {
         return 0;
     }
     const int64_t shift_sec = static_cast<int64_t>(paused_days) * 86400LL;

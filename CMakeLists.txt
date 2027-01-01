@@ -121,6 +121,7 @@ if(KINETIX_BUILD_TESTS)
     add_executable(kinetix-audit-integrity-tests tests/test_audit_integrity.cpp)
     target_link_libraries(kinetix-audit-integrity-tests PRIVATE kinetix_core project_warnings project_sanitizers)
     add_test(NAME KinetixAuditDataIntegrity COMMAND kinetix-audit-integrity-tests)
+    set_tests_properties(KinetixAuditDataIntegrity PROPERTIES ENVIRONMENT "SDL_VIDEODRIVER=dummy" TIMEOUT 30)
 endif()
 
 # Dedicated fixed-fixture samples, separate from correctness smoke limits.
